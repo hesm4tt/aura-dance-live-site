@@ -23,6 +23,11 @@
   input:focus-visible, button:focus-visible { outline:2px solid var(--gold); outline-offset:2px; }
   button { padding:.75rem 1.4rem; border:0; border-radius:10px; background:var(--go); color:#fff; font:700 1rem system-ui, sans-serif; cursor:pointer; }
   button:disabled { background:#4a4458; cursor:not-allowed; }
+  [hidden] { display:none !important; }
+  fieldset { flex-basis:100%; border:0; margin:.4rem 0 0; padding:0; min-width:0; display:flex; gap:.6rem; flex-wrap:wrap; }
+  legend { font-weight:600; padding:0; margin-bottom:.4rem; }
+  fieldset button { flex:1 1 14rem; padding:1rem; }
+  button span { display:block; font-weight:400; font-size:.85rem; }
   .small { color:var(--soft); font-size:.9rem; }
   ol, ul { padding-left:1.2rem; margin:.3rem 0; }
   li { margin:.3rem 0; }
@@ -39,9 +44,14 @@
     <form id="form" method="post">
       <label for="code" style="flex-basis:100%">Your activation code</label>
       <input id="code" name="code" required autocomplete="off" spellcheck="false" placeholder="ADL-XXXXX-XXXXX-XXXXX-XXXXX" maxlength="40">
-      <button id="button" type="submit">Download for Windows</button>
+      <button id="check" type="submit">Continue</button>
+      <fieldset id="choice" hidden>
+        <legend>Which computer do you stream from?</legend>
+        <button id="windows" type="submit" name="platform" value="windows">Windows<span>Download the zip</span></button>
+        <button id="mac" type="submit" name="platform" value="mac" disabled>Mac<span>Not available yet</span></button>
+      </fieldset>
     </form>
-    <p class="small" id="status">You get a code from the seller. It activates one PC.</p>
+    <p class="small" id="status" role="status">You get a code from the seller. It activates one computer.</p>
   </section>
 
   <section>
@@ -55,10 +65,21 @@
     <p class="small">The app tells you when a new version is out and installs it for you.</p>
   </section>
 
+  <section class="mac-only" hidden>
+    <h2>Set up on a Mac</h2>
+    <ol>
+      <li>Open the zip, then drag <b>Aura Dance LIVE</b> into your <b>Applications</b> folder.</li>
+      <li>Open it. macOS says it cannot check the app: press <b>Done</b>, then open <b>System Settings</b>, <b>Privacy &amp; Security</b>, scroll down and press <b>Open Anyway</b>.</li>
+      <li>Paste your activation code.</li>
+      <li>Type your TikTok username, press <b>START</b>, then press <b>Play</b> in Roblox Studio.</li>
+    </ol>
+    <p class="small">The Mac version needs an Apple silicon Mac (M1 or newer) with macOS 13 or newer.</p>
+  </section>
+
   <section>
     <h2>What you need</h2>
     <ul>
-      <li>A Windows PC that can run Roblox Studio and your stream together</li>
+      <li id="computer">A Windows PC that can run Roblox Studio and your stream together</li>
       <li>Roblox Studio (free) and Node.js 22 or newer</li>
       <li>TikTok LIVE Studio and a TikTok account that is allowed to go LIVE</li>
       <li>An internet connection (the license is confirmed at least once every 7 days)</li>
@@ -75,21 +96,83 @@
 (function () {
   var server = (window.ADL_SERVER || '').replace(/\/+$/, '');
   var form = document.getElementById('form');
-  var button = document.getElementById('button');
+  var code = document.getElementById('code');
+  var check = document.getElementById('check');
+  var choice = document.getElementById('choice');
+  var windows = document.getElementById('windows');
+  var mac = document.getElementById('mac');
   var status = document.getElementById('status');
+  var accepted = null; // the code the server said yes to, as typed
+  var asking = false;
   if (!server) {
-    button.disabled = true;
+    check.disabled = true;
     status.textContent = 'Downloads are not open yet.';
     form.addEventListener('submit', function (e) { e.preventDefault(); });
     return;
   }
   form.action = server + '/download';
-  // Shows the newest version number. (The app checks the signature itself; this is only a label.)
-  fetch(server + '/latest').then(function (r) { return r.ok ? r.text() : ''; }).then(function (text) {
-    var part = text.split('.')[1];
-    if (!part) return;
-    var details = JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/')));
-    if (/^\d+\.\d+\.\d+$/.test(details.version)) button.textContent = 'Download version ' + details.version;
+
+  // The two downloads appear only for a code the server accepts. (The server checks it again on download.)
+  function offer(yes) {
+    accepted = yes ? code.value : null;
+    choice.hidden = !yes;
+    check.hidden = yes;
+  }
+  function verify() {
+    if (asking) return;
+    asking = true;
+    check.disabled = true;
+    var typed = code.value;
+    status.textContent = 'Checking your code...';
+    fetch(server + '/verify', { method: 'POST', body: new URLSearchParams({ code: typed }) })
+      .then(function (r) {
+        return r.json().then(function (answer) {
+          if (code.value !== typed) { status.textContent = 'Press Continue to check this code.'; return; }
+          if (!r.ok || !answer.ok) { status.textContent = answer.error || 'Your code could not be checked. Try again later.'; return; }
+          offer(true);
+          status.textContent = 'Code accepted. Choose your download.';
+          windows.focus();
+        });
+      })
+      .catch(function () { status.textContent = 'Your code could not be checked. Check your internet connection and try again.'; })
+      .then(function () { asking = false; check.disabled = false; });
+  }
+  form.addEventListener('submit', function (e) {
+    var chosen = e.submitter;
+    if ((chosen === windows || chosen === mac) && accepted === code.value) {
+      status.textContent = 'Your download is starting. Then follow the ' + (chosen === mac ? 'Mac' : 'Windows') + ' set-up steps below.';
+      return;
+    }
+    e.preventDefault(); // also Enter in the code box, which counts as the first button
+    if (accepted !== code.value) verify();
+  });
+  code.addEventListener('input', function () {
+    if (accepted === null || accepted === code.value) return;
+    offer(false);
+    status.textContent = 'Press Continue to check this code.';
+  });
+
+  // What the newest release says about itself. (The app checks the signature; this is only a label.)
+  function newest(query) {
+    return fetch(server + '/latest' + query).then(function (r) { return r.ok ? r.text() : ''; }).then(function (text) {
+      var part = text.split('.')[1];
+      return part ? JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/'))) : null;
+    });
+  }
+  function versionOf(details) {
+    return details && /^\d+\.\d+\.\d+$/.test(details.version) ? details.version : null;
+  }
+  function label(button, text) { button.querySelector('span').textContent = text; }
+  newest('').then(function (details) {
+    if (versionOf(details)) label(windows, 'Version ' + versionOf(details));
+  }).catch(function () {});
+  // The Mac download and steps are offered once a Mac version has been released.
+  newest('?platform=mac').then(function (details) {
+    if (!details || details.platform !== 'mac' || !versionOf(details)) return;
+    mac.disabled = false;
+    label(mac, 'Version ' + versionOf(details) + ', Apple silicon (M1 or newer)');
+    document.querySelector('.mac-only').hidden = false;
+    document.getElementById('computer').textContent = 'A Windows PC, or an Apple silicon Mac, that can run Roblox Studio and your stream together';
   }).catch(function () {});
 })();
 </script>
